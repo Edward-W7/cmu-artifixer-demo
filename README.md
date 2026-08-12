@@ -66,7 +66,29 @@ docs/       asset package description and pair manifest
 viewer/     Next.js viewer using @mkkellogg/gaussian-splats-3d
 ```
 
-Assets are **not in git** — see `.gitignore`. They live in the release bundle
+## 4b. Running the viewer on another machine
+
+Cloning is **not** enough on its own. The viewer needs ~373 MB of splat assets
+that `.gitignore` excludes, and without them the page renders its UI over an
+empty canvas. They are not committed on purpose: the largest single file is
+79 MB, and putting that in git history means paying for it on every clone
+forever. They live on a GitHub Release instead — outside history, 2 GB per file.
+
+```bash
+git clone https://github.com/Edward-W7/cmu-artifixer-demo && cd cmu-artifixer-demo
+python3 tools/fetch_viewer_assets.py     # add --no-raw to skip 209 MB of Raw-toggle files
+cd viewer && npm install && npm run dev
+```
+
+What has to be present in `viewer/public/assets/`:
+
+| files | size | needed for |
+|---|---:|---|
+| `*_sharp.ply` ×4 | 156 MB | the default Clean view |
+| `*_web.ply` ×4 | 209 MB | the Raw toggle only |
+| `*_pair_180.mp4` ×2 | 8.6 MB | the "View paired orbit" modal |
+
+Requires Node ≥ 22.13. The authoritative copies are also in the release bundle
 (`CMU_Hammerschlag_180_Pairs.zip`) and on the H20 under `/data2/cmu_orbit_assets`.
 
 ## 5. Interoperability findings
@@ -140,7 +162,15 @@ Holes in the repaired asset, by azimuth, at the two tilts the viewer allows:
 | polar 19.5° | 3.7% | 1.1% | 0.4% | 1.2% | 2.2% | — | 17.0% | — | 18.1% |
 
 **The usable arc is azimuth 5°–215°**, holding under 4% holes everywhere,
-against 13–21% across 225°–355°. Two things about that are worth keeping:
+against 13–21% across 225°–355°.
+
+> **Frame note.** Every azimuth in this section is measured in the scene's
+> original yaw alignment. The viewer is now yawed 180° from it (see "Default
+> view" below), so **viewer azimuth = these numbers + 180**, and the arc appears
+> there as 185°–395°. Same geometry, relabelled. `ortho_splat_probe.py` still
+> reports in the original frame.
+
+Two things about the arc are worth keeping:
 
 - It is **not** the manifest's stated 330°→150° orbit. The usable arc sits
   roughly 35° off it and is 210° wide rather than 180°. The orbit metadata
@@ -173,12 +203,25 @@ by measurement: PCA on the splats gives 11.4:1 elongation along viewer XZ
 (0.224, 0.975), so **azimuth 103°** puts the long axis across the very wide
 canvas instead of leaving a third of it black.
 
-### Default view
+### Default view, and the roll problem
 
-Azimuth 103°, polar 11°, distance 21, target panned 2.5 units along image-down
-so Hammerschlag's tower sits centre-frame. Distance matters more than it looks:
-at a 25.78° FOV, distance 15 frames only ±3.4 units — a close-up of the
-courtyard rather than the building.
+Polar 11°, distance 21, target panned 2.5 units along image-down so
+Hammerschlag's tower sits centre-frame. Distance matters more than it looks: at
+a 25.78° FOV, distance 15 frames only ±3.4 units — a close-up of the courtyard
+rather than the building.
+
+Roll is the awkward part. Near nadir, **azimuth and image roll are the same
+knob**, so the roll that reads right-way-up and the side that has geometry are
+not independently choosable. The roll that reads correctly is azimuth 283° in
+the original frame — which is on the unbuilt side. Azimuth 103° is the supported
+side but renders the campus upside down.
+
+The fix is to yaw the whole scene 180°. Any extra rotation about the up axis is
+still a valid up-alignment (verified: the yawed quaternion still sends the
+campus normal to WebGL +Y and the scene centre to the origin), and it moves the
+*supported* side onto the azimuths that produce the correct roll. So the viewer
+now uses **azimuth 283° in a 185°–395° arc**, showing exactly the geometry that
+5°–215° showed before, the right way up.
 
 ### Viewer PLYs: the `_sharp` filter
 
@@ -216,14 +259,16 @@ Done: SH layout, quaternion handling, orbit-equivalent FOV, Y-up scene
 transform, outlier removal, Clean/Raw toggle, bird's-eye reset, upper-hemisphere
 restriction, clean production build, no console errors. Camera constrained to
 polar 0.10–0.30 rad (max 17.2°, set by eye — see §7), distance 12–24 units, and
-**azimuth locked to the measured 5°–215° arc**. Default view is azimuth 103°,
-polar 11°, distance 21, tower centred. Leaving the arc requires an explicit
-unlock and raises a warning; an azimuth gauge shows position within it.
+**azimuth locked to the measured arc, 185°–395° in viewer coordinates**. Default
+view is azimuth 283°, polar 11°, distance 21, tower centred. Leaving the arc
+requires an explicit unlock and raises a warning; an azimuth gauge shows
+position within it.
 
-Verified in the running viewer, not just in source: the clamp binds
-(250°/285° → 215°, 320°/350°/0° → 5°, wrapping correctly across 180°), unlock
-reaches 285° and raises the warning, re-locking pulls back to 215°, and a clean
-load has no console errors.
+Verified in the running viewer, not just in source: the clamp binds across the
+wrapped bound (185°–395° passes through, 60°/100°/140°/160° snap to 35°, 184°
+snaps to 185°, and every result lands in-arc), unlock reaches the unbuilt side
+and raises the warning, re-locking pulls back to a boundary, and a clean load
+has no console errors.
 
 **Remaining:**
 

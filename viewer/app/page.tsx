@@ -18,8 +18,11 @@ const assets: Record<AssetKey, { label: string; file: string; cleanFile: string;
 // 0.4-3.7% across 5..215 deg, against 13-20% at 225..355 deg where the roof
 // disintegrates into streaks. Note this is NOT the manifest's stated 330->150
 // orbit — the usable arc sits about 35 deg off it and is 210 deg wide.
-const ARC_MIN_DEG = 5;
-const ARC_MAX_DEG = 215;
+// The scene is yaw-aligned 180 deg from the frame those measurements were taken
+// in, so the arc sits at 185..395 rather than 5..215. See the rotation below for
+// why. The arc is the same geometry either way; only the labels moved.
+const ARC_MIN_DEG = 185;
+const ARC_MAX_DEG = 395;
 const DEG = Math.PI / 180;
 
 /** Azimuth as degrees in [0, 360), the frame the arc bounds are written in. */
@@ -27,6 +30,10 @@ const toDegrees360 = (radians: number) => {
   const value = (radians * 180) / Math.PI;
   return ((value % 360) + 360) % 360;
 };
+
+/** The arc crosses 0 deg, so containment has to unwrap before comparing. */
+const arcPosition = (degrees360: number) =>
+  degrees360 < ARC_MIN_DEG ? degrees360 + 360 : degrees360;
 
 export default function Home({ searchParams }: { searchParams: Promise<{ asset?: string; clean?: string }> }) {
   const host = useRef<HTMLDivElement>(null);
@@ -69,8 +76,8 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
         // The target is also panned 2.5 units along image-down so Hammerschlag's
         // tower sits centre-frame; centred on the scene origin it fell off the
         // bottom edge of this very wide canvas.
-        initialCameraPosition: [6.2953, 20.6863, -1.4364],
-        initialCameraLookAt: [2.391, 0.0721, -0.535],
+        initialCameraPosition: [-6.2953, 20.6863, 1.4364],
+        initialCameraLookAt: [-2.391, 0.0721, 0.535],
         sharedMemoryForWorkers: false,
         ignoreDevicePixelRatio: true,
         halfPrecisionCovariancesOnGPU: true,
@@ -92,8 +99,18 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
         progressiveLoad: true,
         // Center Hammerschlag at the origin and align the reconstructed campus
         // normal with WebGL +Y so normal orbit controls stay above the roof.
-        position: [2.30258744, 14.85679040, 0.19041175],
-        rotation: [0.56190176, -0.46945741, 0.38240823, 0.56359569],
+        //
+        // Yawed 180 deg from the original alignment. Any extra rotation about
+        // +Y is still a valid up-alignment (verified: this still sends the
+        // campus normal to +Y and the scene centre to the origin), and it is
+        // the only way to fix the roll. Near nadir the azimuth IS the image
+        // roll, so roll and viewing side are the same knob: the roll that reads
+        // right-way-up sits at azimuth 283, but that is on the unbuilt side.
+        // Yawing the scene 180 deg moves the *supported* side to those
+        // azimuths, giving the correct roll while still looking at real
+        // geometry. Hence the arc at 185..395 rather than 5..215.
+        position: [-2.30258744, 14.85679040, -0.19041175],
+        rotation: [0.38240823, 0.56359569, -0.56190176, 0.46945741],
       }, (pct: number) => {
         if (id === requestId.current) setProgress(Math.round(pct));
       });
@@ -167,19 +184,20 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
   const showRoof = () => {
     const current = viewer.current;
     if (!current?.camera || !current?.controls) return;
-    current.camera.position.set(6.2953, 20.6863, -1.4364);
+    current.camera.position.set(-6.2953, 20.6863, 1.4364);
     current.camera.up.set(0, 1, 0);
-    current.controls.target.set(2.391, 0.0721, -0.535);
+    current.controls.target.set(-2.391, 0.0721, 0.535);
     current.camera.lookAt(current.controls.target);
     current.controls.update();
     current.forceRenderNextFrame();
-    setStatus("Bird's-eye reset · azimuth 103° · framed on the long axis");
+    setStatus("Bird's-eye reset · azimuth 283° · framed on the long axis");
   };
 
-  const insideArc = azimuth >= ARC_MIN_DEG && azimuth <= ARC_MAX_DEG;
+  const unwrapped = arcPosition(azimuth);
+  const insideArc = unwrapped >= ARC_MIN_DEG && unwrapped <= ARC_MAX_DEG;
   const azimuthDegrees = Math.round(azimuth);
   const arcProgress = Math.min(1, Math.max(0,
-    (azimuth - ARC_MIN_DEG) / (ARC_MAX_DEG - ARC_MIN_DEG)));
+    (unwrapped - ARC_MIN_DEG) / (ARC_MAX_DEG - ARC_MIN_DEG)));
 
   return (
     <main>
