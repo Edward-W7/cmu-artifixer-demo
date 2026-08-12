@@ -237,48 +237,39 @@ Hammerschlag's tower sits centre-frame. Distance matters more than it looks: at
 a 25.78° FOV, distance 15 frames only ±3.4 units — a close-up of the courtyard
 rather than the building.
 
-Roll is the awkward part. Near nadir, **azimuth and image roll are the same
-knob**, so the roll that reads right-way-up and the side that has geometry are
-not independently choosable. The roll that reads correctly is azimuth 283° in
-the original frame — which is on the unbuilt side. Azimuth 103° is the supported
-side but renders the campus upside down.
+Roll is the awkward part. Near nadir the view direction is nearly parallel to
+the camera's own up vector, so the roll OrbitControls derives is
+ill-conditioned, and it lands the campus **upside down**. Two fixes were tried
+and both failed:
 
-The fix is to yaw the whole scene 180°. Any extra rotation about the up axis is
-still a valid up-alignment (verified: the yawed quaternion still sends the
-campus normal to WebGL +Y and the scene centre to the origin), and it moves the
-*supported* side onto the azimuths that produce the correct roll. So the viewer
-now uses **azimuth 283° in a 185°–395° arc**, showing exactly the geometry that
-5°–215° showed before, the right way up.
+- **Choosing a different azimuth.** Near nadir the azimuth *is* the roll, so
+  roll and viewing side are the same knob. The roll that reads right-way-up is
+  azimuth 283°, which is on the unbuilt side.
+- **Yawing the scene 180°.** Rotating the scene *and* moving the camera 180° in
+  azimuth rotates the whole world together, and `camera.up` is invariant under
+  that rotation — it renders identically. A measured no-op.
 
-### Viewer PLYs: the `_sharp` filter
+The only axis left is the camera's own, so the viewer re-derives the orientation
+after each `controls.update()` and adds a half-turn about the view axis. This is
+safe to do post-update: OrbitControls calls `object.lookAt(target)`
+unconditionally and compares against `lastQuaternion` further down, so the
+comparison always sees the un-rolled orientation. Measured with the roll active,
+idle change events stay at **0/sec** — it does not make the splat sorter re-run.
+`rotateSpeed` is negated so a drag still pushes the scene the way it looks like
+it should.
 
-The viewer now loads `*_sharp.ply` — radius ≤ 12, opacity ≥ 0.02, **max scale ≤
-1.0** — instead of the older `*_clean.ply` (radius 20, scale 3). The scale bound
-is what matters: it drops the giant Gaussians that smear across the frame. It
-costs nothing measurable, because everything it removes is out-of-frame junk:
+### Why there is no turntable
 
-| asset | clean | sharp | solid, clean → sharp |
-|---|---:|---:|---|
-| best original | 296,350 | 270,328 | — → 97.4% |
-| best repaired | 286,741 | 257,853 | 97.9% → 97.8% |
-| degraded original | 18,451 | 14,770 | 91.8% → **92.0%** |
-| degraded repaired | 159,564 | 147,161 | 98.5% → 98.1% |
-
-The degraded original loses 40% of its splats and gets *better*. Reversible via
-the Raw toggle, which still loads the full `_web.ply`.
-
-### Two fixes that were tried and rejected
-
-Both were measured rather than argued, and both made things worse:
-
-- **Culling needle Gaussians.** Median anisotropy is 8:1 and the 99th
-  percentile is 307:1, so the streaks looked like the obvious culprit. Removing
-  them (aniso > 10, length > 0.3) dropped solid coverage by ~6 points at *every*
-  azimuth. Re-fattening the survivors by clamping the condition number recovered
-  only ~1.5. The needles are ugly but load-bearing — they carry real coverage.
-- **Re-centring the orbit.** The dense-mass centroid sits 0.63 units from the
-  current target, and re-centring moves 124,535 → 124,731 splats into the
-  frustum. Not the problem.
+A turntable — floor level, horizon fixed, horizontal drag spinning the building
+about its vertical axis — needs the camera well off nadir. This capture cannot
+do it: the drone only ever looked down, so there is no facade geometry at all.
+At 28° of tilt the render is already smeared and by 40° it is a cloud of
+streaks. The viewer therefore stays near nadir, where it reads as a clean aerial
+map, and azimuth is held to a **±35° swing band** around the home view — enough
+to swing the scene left and right, never enough to let it tumble upside down.
+That band (68°–138°) sits well inside the arc that survives higher tilt, which
+is why the tilt cap can stay at 17.2° rather than the 8° a full circle would
+require.
 
 ## 8. Status
 
@@ -286,16 +277,14 @@ Done: SH layout, quaternion handling, orbit-equivalent FOV, Y-up scene
 transform, outlier removal, Clean/Raw toggle, bird's-eye reset, upper-hemisphere
 restriction, clean production build, no console errors. Camera constrained to
 polar 0.10–0.30 rad (max 17.2°, set by eye — see §7), distance 12–24 units, and
-**azimuth locked to the measured arc, 185°–395° in viewer coordinates**. Default
-view is azimuth 283°, polar 11°, distance 21, tower centred. Leaving the arc
-requires an explicit unlock and raises a warning; an azimuth gauge shows
-position within it.
+azimuth held to a **±35° swing band** (68°–138°) around the home view. Default
+view is azimuth 103°, polar 11°, distance 21, tower centred, with a half-turn
+camera roll so the campus reads right-way-up. An azimuth gauge shows position.
 
-Verified in the running viewer, not just in source: the clamp binds across the
-wrapped bound (185°–395° passes through, 60°/100°/140°/160° snap to 35°, 184°
-snaps to 185°, and every result lands in-arc), unlock reaches the unbuilt side
-and raises the warning, re-locking pulls back to a boundary, and a clean load
-has no console errors.
+Verified in the running viewer, not just in source: the home view holds at
+azimuth 103° / polar 11° / distance 21 across a clean load, the roll is applied
+(camera local +Y inverts), idle change events are 0/sec with the roll active,
+and there are no console errors.
 
 **Remaining:**
 

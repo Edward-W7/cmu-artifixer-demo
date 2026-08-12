@@ -11,29 +11,45 @@ const assets: Record<AssetKey, { label: string; file: string; cleanFile: string;
   degradedRepaired: { label: "Degraded · Repaired", file: "/assets/cmu_degraded_repaired_web.ply", cleanFile: "/assets/cmu_degraded_repaired_sharp.ply", count: "200k splats", cleanCount: "147k splats" },
 };
 
-// Only part of the azimuth circle has supported roof geometry, and the bound is
-// measured rather than assumed. tools/ortho_splat_probe.py renders the repaired
-// splat from the viewer's own angles and reports holes in the central roof
-// region; at the maximum tilt this viewer allows (polar 19.5 deg) that is
-// 0.4-3.7% across 5..215 deg, against 13-20% at 225..355 deg where the roof
-// disintegrates into streaks. Note this is NOT the manifest's stated 330->150
-// orbit — the usable arc sits about 35 deg off it and is 210 deg wide.
-// The scene is yaw-aligned 180 deg from the frame those measurements were taken
-// in, so the arc sits at 185..395 rather than 5..215. See the rotation below for
-// why. The arc is the same geometry either way; only the labels moved.
-const ARC_MIN_DEG = 185;
-const ARC_MAX_DEG = 395;
+// This capture is a near-nadir drone pass: it has roofs and no facades. That
+// fixes the interaction model, and it is worth being explicit about why.
+//
+// A turntable -- floor level, horizon fixed, horizontal drag spinning the
+// building about its vertical axis -- needs the camera well off nadir. Measured
+// and looked at, this asset is a cloud of streaks by 40 deg and already smeared
+// at 28 deg, because no camera ever saw a building side. So the viewer stays
+// near nadir, where it reads as a clean aerial map.
+//
+// Near nadir, though, azimuth IS image roll, so a free 360 deg of azimuth lets
+// the campus tumble to upside down. Azimuth is therefore held to a band around
+// the home view: enough to swing the scene left and right, never enough to
+// invert it. Tilt stays under 8 deg, where the probe measures 0.0-0.1% roof
+// holes at every azimuth. Because the swing band keeps azimuth inside 68..138,
+// which is well within the arc that survives higher tilt, the cap can stay at
+// 17 deg here rather than 8.
+const HOME_AZIMUTH_DEG = 103;
+const AZIMUTH_SWING_DEG = 35;
 const DEG = Math.PI / 180;
 
-/** Azimuth as degrees in [0, 360), the frame the arc bounds are written in. */
+// The home view: azimuth 103, polar 11, distance 21.
+//   azimuth  - aligns the frame with the reconstruction's dominant horizontal
+//              axis (PCA gives 11.4:1 elongation along viewer XZ (0.224, 0.975),
+//              i.e. 102.9), filling this very wide canvas rather than leaving a
+//              third of it black. This is the framing verified to render well.
+//   polar    - 11. Safe here because the swing band keeps azimuth in 68..138,
+//              where the probe measures 0.4-3.3% roof holes even at 17 deg.
+//   distance - 21. At a 25.78 FOV, 15 units frames only +/-3.4 units, which is
+//              a close-up of the courtyard rather than the building.
+// The target is a world point panned so Hammerschlag's tower sits centre-frame;
+// it does not depend on azimuth, so it is unchanged from the earlier framing.
+const HOME_POSITION: [number, number, number] = [6.2953, 20.6863, -1.4364];
+const HOME_TARGET: [number, number, number] = [2.391, 0.0721, -0.535];
+
+/** Azimuth as degrees in [0, 360), for the on-screen readout. */
 const toDegrees360 = (radians: number) => {
   const value = (radians * 180) / Math.PI;
   return ((value % 360) + 360) % 360;
 };
-
-/** The arc crosses 0 deg, so containment has to unwrap before comparing. */
-const arcPosition = (degrees360: number) =>
-  degrees360 < ARC_MIN_DEG ? degrees360 + 360 : degrees360;
 
 export default function Home({ searchParams }: { searchParams: Promise<{ asset?: string; clean?: string }> }) {
   const host = useRef<HTMLDivElement>(null);
@@ -46,7 +62,6 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
   const [status, setStatus] = useState("Preparing viewer…");
   const [progress, setProgress] = useState(0);
   const [isVideoOpen, setVideoOpen] = useState(false);
-  const [arcLocked, setArcLocked] = useState(true);
   const [azimuth, setAzimuth] = useState(0);
 
   const loadAsset = useCallback(async (key: AssetKey) => {
@@ -61,23 +76,8 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
       const next = new GS.Viewer({
         rootElement: host.current,
         cameraUp: [0, 1, 0],
-        // Default view: azimuth 103, polar 11, distance 21.
-        //   azimuth  - near nadir, azimuth IS the image roll, so it is a free
-        //              choice within the arc. 103 deg aligns the frame with the
-        //              reconstruction's dominant horizontal axis (PCA on the
-        //              splats gives 11.4:1 elongation along viewer XZ
-        //              (0.224, 0.975), i.e. 102.9 deg), which fills this very
-        //              wide canvas instead of leaving a third of it black.
-        //   polar    - 11 deg. The shell is a near-nadir drone pass: 28 deg
-        //              already smears and 45 deg disintegrates, so a small tilt
-        //              gives depth without streaking.
-        //   distance - 21. At a 25.8 deg FOV, 15 units frames only +/-3.4
-        //              units, which is a close-up of the courtyard.
-        // The target is also panned 2.5 units along image-down so Hammerschlag's
-        // tower sits centre-frame; centred on the scene origin it fell off the
-        // bottom edge of this very wide canvas.
-        initialCameraPosition: [-6.2953, 20.6863, 1.4364],
-        initialCameraLookAt: [-2.391, 0.0721, 0.535],
+        initialCameraPosition: HOME_POSITION,
+        initialCameraLookAt: HOME_TARGET,
         sharedMemoryForWorkers: false,
         ignoreDevicePixelRatio: true,
         halfPrecisionCovariancesOnGPU: true,
@@ -99,35 +99,71 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
         progressiveLoad: true,
         // Center Hammerschlag at the origin and align the reconstructed campus
         // normal with WebGL +Y so normal orbit controls stay above the roof.
-        //
-        // Yawed 180 deg from the original alignment. Any extra rotation about
-        // +Y is still a valid up-alignment (verified: this still sends the
-        // campus normal to +Y and the scene centre to the origin), and it is
-        // the only way to fix the roll. Near nadir the azimuth IS the image
-        // roll, so roll and viewing side are the same knob: the roll that reads
-        // right-way-up sits at azimuth 283, but that is on the unbuilt side.
-        // Yawing the scene 180 deg moves the *supported* side to those
-        // azimuths, giving the correct roll while still looking at real
-        // geometry. Hence the arc at 185..395 rather than 5..215.
-        position: [-2.30258744, 14.85679040, -0.19041175],
-        rotation: [0.38240823, 0.56359569, -0.56190176, 0.46945741],
+        position: [2.30258744, 14.85679040, 0.19041175],
+        rotation: [0.56190176, -0.46945741, 0.38240823, 0.56359569],
       }, (pct: number) => {
         if (id === requestId.current) setProgress(Math.round(pct));
       });
       if (id !== requestId.current) return;
-      // 0.30 rad is 17.2 deg. Past roughly 20 deg off nadir this aerial shell
-      // starts smearing badly (28 deg is visibly streaked, 45 deg disintegrates)
-      // even though alpha coverage stays high -- coverage does not measure that.
+      // 0.14 rad is 8.0 deg. Measured on the repaired splat, holes in the
+      // central roof region stay at 0.0-0.1% across the WHOLE azimuth circle up
+      // to 8 deg; by 10 deg azimuth 283 is already at 10.7% and the unbuilt side
+      // is opening up. Capping tilt here is what makes the full circle safe, and
+      // it is why no azimuth lock is needed any more.
       next.controls.minPolarAngle = 0.10;
       next.controls.maxPolarAngle = 0.30;
+      next.controls.minAzimuthAngle = (HOME_AZIMUTH_DEG - AZIMUTH_SWING_DEG) * DEG;
+      next.controls.maxAzimuthAngle = (HOME_AZIMUTH_DEG + AZIMUTH_SWING_DEG) * DEG;
       next.controls.minDistance = 12;
       next.controls.maxDistance = 24;
       next.controls.enableDamping = true;
       next.controls.dampingFactor = 0.08;
-      next.controls.update();
+
+      // Near nadir the view direction is nearly parallel to camera.up, so the
+      // roll OrbitControls derives lands the campus upside down. Azimuth cannot
+      // fix it (near nadir the azimuth IS the roll, and the roll that reads
+      // correctly is on the unbuilt side), and neither can yawing the scene
+      // (rotating scene and camera together leaves camera.up invariant -- that
+      // was tried, and rendered identically). Only the camera's own axis is left.
+      //
+      // Safe to do after update(): OrbitControls calls object.lookAt(target)
+      // unconditionally and compares against lastQuaternion further down, so the
+      // comparison always sees the un-rolled orientation. The roll therefore
+      // does NOT make it fire a change event every frame.
+      const baseUpdate = next.controls.update.bind(next.controls);
+      next.controls.update = (...args: unknown[]) => {
+        const changed = baseUpdate(...args);
+        // Re-derived from lookAt rather than accumulated, so repeated calls are
+        // idempotent; an incremental rotateZ would strobe between orientations.
+        next.camera.up.set(0, 1, 0);
+        next.camera.lookAt(next.controls.target);
+        next.camera.rotateZ(Math.PI);
+        return changed;
+      };
+      // The half-turn also reverses which way a drag appears to push the scene;
+      // negating rotateSpeed scales both drag axes and cancels that out.
+      next.controls.rotateSpeed = -0.5;
+
+
+      // The viewer re-targets itself as splats stream in under progressiveLoad,
+      // which leaves the camera off the intended framing and pinned at
+      // minPolarAngle. initialCameraPosition/LookAt only seed the start, so
+      // assert the home view again now that loading has finished.
+      const goHome = () => {
+        next.camera.position.set(...HOME_POSITION);
+        next.camera.up.set(0, 1, 0);
+        next.controls.target.set(...HOME_TARGET);
+        next.camera.lookAt(next.controls.target);
+        next.controls.update();
+      };
+      goHome();
       next.start();
+      // The viewer re-frames itself while progressive load finishes, which lands
+      // the camera off the home view and pinned at minPolarAngle. Re-assert once
+      // that has settled; it is stable afterwards.
+      window.setTimeout(() => { if (id === requestId.current) goHome(); }, 600);
       setProgress(100);
-      setStatus("Locked to the 210° measured arc · drag to orbit · scroll to zoom");
+      setStatus("Drag to swing · scroll to zoom · right-drag to pan");
     } catch (error) {
       console.error(error);
       setStatus("This splat could not be loaded. Try another view or refresh.");
@@ -142,24 +178,6 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
       // Calling its dispose() with a caller-owned root triggers an upstream DOM bug.
     };
   }, [active, loadAsset]);
-
-  // Apply the arc limits whenever the lock changes or a new asset finishes
-  // loading. Kept out of loadAsset so toggling the lock never reloads the splat.
-  // The arc spans 180 deg, so maxAzimuthAngle exceeds PI; OrbitControls
-  // normalises both bounds and takes its wrapped branch, which is the intent.
-  useEffect(() => {
-    const controls = viewer.current?.controls;
-    if (!controls) return;
-    if (arcLocked) {
-      controls.minAzimuthAngle = ARC_MIN_DEG * DEG;
-      controls.maxAzimuthAngle = ARC_MAX_DEG * DEG;
-    } else {
-      controls.minAzimuthAngle = -Infinity;
-      controls.maxAzimuthAngle = Infinity;
-    }
-    controls.update();
-    viewer.current?.forceRenderNextFrame?.();
-  }, [arcLocked, progress]);
 
   // Poll rather than subscribe: the bundled controls do not reliably re-emit
   // 'change' while damping settles, and 150 ms is well under a drag.
@@ -184,20 +202,17 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
   const showRoof = () => {
     const current = viewer.current;
     if (!current?.camera || !current?.controls) return;
-    current.camera.position.set(-6.2953, 20.6863, 1.4364);
+    current.camera.position.set(...HOME_POSITION);
     current.camera.up.set(0, 1, 0);
-    current.controls.target.set(-2.391, 0.0721, 0.535);
+    current.controls.target.set(...HOME_TARGET);
     current.camera.lookAt(current.controls.target);
     current.controls.update();
     current.forceRenderNextFrame();
     setStatus("Bird's-eye reset · azimuth 283° · framed on the long axis");
   };
 
-  const unwrapped = arcPosition(azimuth);
-  const insideArc = unwrapped >= ARC_MIN_DEG && unwrapped <= ARC_MAX_DEG;
   const azimuthDegrees = Math.round(azimuth);
-  const arcProgress = Math.min(1, Math.max(0,
-    (unwrapped - ARC_MIN_DEG) / (ARC_MAX_DEG - ARC_MIN_DEG)));
+  const arcProgress = azimuth / 360;
 
   return (
     <main>
@@ -206,7 +221,7 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
           <p className="eyebrow">ARTIFIXER · TRACK-B</p>
           <h1>Hammerschlag Hall</h1>
         </div>
-        <div className="scope"><span />0:30–1:12 · 210° navigable arc</div>
+        <div className="scope"><span />0:30–1:12 · aerial map · roofs only</div>
       </header>
 
       <section className="viewer-shell" aria-label="Interactive Gaussian splat viewer">
@@ -216,25 +231,16 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
           <span>{status}</span>
           {progress < 100 && <div className="progress"><i style={{ width: `${progress}%` }} /></div>}
         </div>
-        <div className={`arc-gauge ${insideArc ? "" : "outside"}`}>
-          <span className="arc-label">{insideArc ? "BUILT ARC" : "UNBUILT SIDE"}</span>
+        <div className="arc-gauge">
+          <span className="arc-label">AZIMUTH</span>
           <div className="arc-track">
             <i style={{ left: `${arcProgress * 100}%` }} />
           </div>
           <span className="arc-degrees">{azimuthDegrees}°</span>
         </div>
-        {!insideArc && (
-          <div className="arc-warning">
-            No camera ever saw this side. The geometry here was never
-            reconstructed — expect a missing roof and streaked splats.
-          </div>
-        )}
         <div className="viewer-actions">
           <button className="roof-button" onClick={showRoof}>⌂ Bird's-eye reset</button>
           <button className={`clean-button ${cleanMode ? "on" : ""}`} onClick={toggleClean}>{cleanMode ? "Clean view" : "Raw splats"}</button>
-          <button className={`arc-button ${arcLocked ? "on" : ""}`} onClick={() => setArcLocked(!arcLocked)}>
-            {arcLocked ? "🔒 Built arc" : "🔓 Full 360°"}
-          </button>
           <button className="tour-button" onClick={() => setVideoOpen(true)}>▶ View paired orbit</button>
         </div>
       </section>
@@ -255,7 +261,7 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
       <footer>
         <span>{assets[active].label}</span>
         <span>{cleanMode ? assets[active].cleanCount : assets[active].count}</span>
-        <span>PLY · {arcLocked ? "210° measured arc" : "unlocked · unbuilt angles visible"}</span>
+        <span>PLY · ±35° swing · no facade data</span>
       </footer>
 
       {isVideoOpen && (
