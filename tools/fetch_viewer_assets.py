@@ -1,72 +1,106 @@
 #!/usr/bin/env python3
-"""Download the splat assets the viewer needs into viewer/public/assets/.
+"""Get the viewer's splat assets from the released asset bundle.
 
-The assets are ~373 MB and deliberately not in git: the largest single file is
-79 MB, and committing them would put that in the history permanently, paid on
-every clone. They live on a GitHub Release instead, which is outside git history
-and allows 2 GB per file.
+The viewer loads two derived forms of each splat, neither of which is in git
+(~373 MB, largest single file 79 MB — that does not belong in history):
+
+  *_web.ply    the source splat with spherical harmonics transposed from
+               gsplat's coefficient-major layout into the channel-major layout
+               INRIA-convention PLY parsers expect. No splats removed.
+  *_sharp.ply  the same transpose plus a radius/opacity/scale filter that drops
+               the oversized Gaussians which smear across frame.
+
+Both are reproducible from the source `.ply` files in the release bundle, so the
+release only has to carry the bundle. This script downloads it, extracts the
+four source splats and the two preview videos, and regenerates the derived forms
+with tools/clean_cmu_viewer_ply.py — the same code path that produced the
+originals, rather than a second copy of the logic that could drift from it.
 
     python3 tools/fetch_viewer_assets.py
-    python3 tools/fetch_viewer_assets.py --tag assets-v1 --repo Edward-W7/cmu-artifixer-demo
+    python3 tools/fetch_viewer_assets.py --bundle ~/Downloads/CMU_Hammerschlag_180_Pairs.zip
 
-Only `_sharp` and the two videos are needed to run the page as configured.
-`_web` is what the Raw toggle loads, so skip it with --no-raw if you only want
-the default Clean view and want to move 209 MB less.
+Use --bundle to point at a copy you already have and skip the download.
 """
 
 from __future__ import annotations
 
 import argparse
+import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 REPO = "Edward-W7/cmu-artifixer-demo"
 TAG = "assets-v1"
+BUNDLE = "CMU_Hammerschlag_180_Pairs.zip"
 
-# Clean view — what the page loads by default.
-SHARP = [
-    "cmu_best_original_sharp.ply",
-    "cmu_best_repaired_sharp.ply",
-    "cmu_degraded_original_sharp.ply",
-    "cmu_degraded_repaired_sharp.ply",
-]
-# Raw toggle.
-RAW = [
-    "cmu_best_original_web.ply",
-    "cmu_best_repaired_web.ply",
-    "cmu_degraded_original_web.ply",
-    "cmu_degraded_repaired_web.ply",
-]
-VIDEOS = ["best_pair_180.mp4", "degraded_pair_180.mp4"]
+# stem -> path inside the bundle
+SPLATS = {
+    "cmu_best_original": "pair_best/original/cmu_best_original.ply",
+    "cmu_best_repaired": "pair_best/repaired/cmu_best_repaired.ply",
+    "cmu_degraded_original": "pair_degraded/original/cmu_degraded_original.ply",
+    "cmu_degraded_repaired": "pair_degraded/repaired/cmu_degraded_repaired.ply",
+}
+VIDEOS = {
+    "best_pair_180.mp4": "previews/best_pair_180.mp4",
+    "degraded_pair_180.mp4": "previews/degraded_pair_180.mp4",
+}
+
+HUGE = "1e12"  # a bound large enough to keep every splat
+WEB_FLAGS = ["--radius", HUGE, "--min-height", "-" + HUGE, "--max-height", HUGE,
+             "--min-opacity", "0", "--max-scale", HUGE, "--gsplat-sh-to-inria"]
+SHARP_FLAGS = ["--radius", "12", "--min-height", "-40", "--max-height", "20",
+               "--min-opacity", "0.02", "--max-scale", "1.0", "--gsplat-sh-to-inria"]
 
 
-def download(url: str, target: Path) -> bool:
-    if target.exists() and target.stat().st_size > 0:
-        print(f"  have  {target.name} ({target.stat().st_size / 1e6:.0f} MB)")
-        return True
-    print(f"  get   {target.name} ...", end="", flush=True)
+def download(url: str, target: Path) -> None:
+    print(f"downloading {url}")
     temporary = target.with_suffix(target.suffix + ".part")
-    try:
-        with urllib.request.urlopen(url) as response, temporary.open("wb") as handle:
-            total = 0
-            while chunk := response.read(1 << 20):
-                handle.write(chunk)
-                total += len(chunk)
-        # Rename only after a complete read, so an interrupted download never
-        # leaves a truncated .ply that the viewer would fail to parse.
-        temporary.replace(target)
-        print(f" {total / 1e6:.0f} MB")
-        return True
-    except urllib.error.HTTPError as error:
-        temporary.unlink(missing_ok=True)
-        print(f" FAILED ({error.code} {error.reason})")
-        return False
-    except OSError as error:
-        temporary.unlink(missing_ok=True)
-        print(f" FAILED ({error})")
-        return False
+    with urllib.request.urlopen(url) as response, temporary.open("wb") as handle:
+        total = int(response.headers.get("content-length") or 0)
+        got = 0
+        while chunk := response.read(1 << 20):
+            handle.write(chunk)
+            got += len(chunk)
+            if total:
+                print(f"\r  {got / 1e6:6.0f} / {total / 1e6:.0f} MB", end="", flush=True)
+    print()
+    # Rename only after a complete read, so an interrupted download can never
+    # leave a truncated archive that fails halfway through extraction.
+    temporary.replace(target)
+
+
+def extract(bundle: Path, into: Path) -> Path:
+    """Unpack the bundle and return its root directory."""
+    print(f"extracting {bundle.name}")
+    if bundle.suffix == ".zip":
+        with zipfile.ZipFile(bundle) as archive:
+            archive.extractall(into)
+    else:
+        with tarfile.open(bundle) as archive:
+            archive.extractall(into)
+    roots = [p for p in into.iterdir() if p.is_dir()]
+    if len(roots) != 1:
+        raise SystemExit(f"expected one top-level directory in the bundle, got {roots}")
+    return roots[0]
+
+
+def derive(script: Path, source: Path, target: Path, flags: list[str]) -> None:
+    if target.exists() and target.stat().st_size > 0:
+        print(f"  have  {target.name}")
+        return
+    print(f"  build {target.name} ...", end="", flush=True)
+    result = subprocess.run([sys.executable, str(script), str(source), str(target), *flags],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        print(" FAILED")
+        raise SystemExit(result.stderr.strip() or result.stdout.strip())
+    print(f" {target.stat().st_size / 1e6:.0f} MB")
 
 
 def main() -> int:
@@ -74,25 +108,56 @@ def main() -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--repo", default=REPO)
     p.add_argument("--tag", default=TAG)
-    p.add_argument("--no-raw", action="store_true",
-                   help="skip the _web files the Raw toggle uses (saves 209 MB)")
+    p.add_argument("--bundle", type=Path,
+                   help="use a local bundle (.zip or .tar.gz) instead of downloading")
     p.add_argument("--dest", type=Path,
                    default=Path(__file__).resolve().parents[1] / "viewer" / "public" / "assets")
+    p.add_argument("--keep-source", action="store_true",
+                   help="also keep the unmodified source .ply files")
     args = p.parse_args()
 
-    wanted = SHARP + VIDEOS + ([] if args.no_raw else RAW)
+    cleaner = Path(__file__).resolve().parent / "clean_cmu_viewer_ply.py"
+    if not cleaner.exists():
+        raise SystemExit(f"missing {cleaner}")
     args.dest.mkdir(parents=True, exist_ok=True)
-    base = f"https://github.com/{args.repo}/releases/download/{args.tag}"
-    print(f"{len(wanted)} files -> {args.dest}")
 
-    failed = [name for name in wanted if not download(f"{base}/{name}", args.dest / name)]
-    if failed:
-        print(f"\n{len(failed)} file(s) failed: {', '.join(failed)}", file=sys.stderr)
-        print(f"Check that release '{args.tag}' exists at "
-              f"https://github.com/{args.repo}/releases and carries these names.",
-              file=sys.stderr)
-        return 1
-    print("\nAll assets present. Now: cd viewer && npm install && npm run dev")
+    with tempfile.TemporaryDirectory(prefix="cmu-assets-") as scratch:
+        work = Path(scratch)
+        bundle = args.bundle.expanduser() if args.bundle else work / BUNDLE
+        if not args.bundle:
+            url = f"https://github.com/{args.repo}/releases/download/{args.tag}/{BUNDLE}"
+            try:
+                download(url, bundle)
+            except urllib.error.HTTPError as error:
+                raise SystemExit(
+                    f"{error.code} {error.reason} for {url}\n"
+                    f"Check that release '{args.tag}' exists and carries {BUNDLE}, "
+                    f"or pass --bundle with a local copy.")
+        elif not bundle.exists():
+            raise SystemExit(f"no such bundle: {bundle}")
+
+        root = extract(bundle, work)
+
+        for name, relative in VIDEOS.items():
+            source = root / relative
+            if source.exists():
+                shutil.copy2(source, args.dest / name)
+                print(f"  copy  {name}")
+            else:
+                print(f"  WARN  {relative} missing from bundle")
+
+        print("deriving viewer splats")
+        for stem, relative in SPLATS.items():
+            source = root / relative
+            if not source.exists():
+                print(f"  WARN  {relative} missing from bundle")
+                continue
+            derive(cleaner, source, args.dest / f"{stem}_web.ply", WEB_FLAGS)
+            derive(cleaner, source, args.dest / f"{stem}_sharp.ply", SHARP_FLAGS)
+            if args.keep_source:
+                shutil.copy2(source, args.dest / f"{stem}.ply")
+
+    print("\nAssets ready. Now: cd viewer && npm install && npm run dev")
     return 0
 
 

@@ -76,20 +76,30 @@ forever. They live on a GitHub Release instead — outside history, 2 GB per fil
 
 ```bash
 git clone https://github.com/Edward-W7/cmu-artifixer-demo && cd cmu-artifixer-demo
-python3 tools/fetch_viewer_assets.py     # add --no-raw to skip 209 MB of Raw-toggle files
+python3 tools/fetch_viewer_assets.py
 cd viewer && npm install && npm run dev
 ```
 
-What has to be present in `viewer/public/assets/`:
+Requires Node ≥ 22.13 and Python 3 with NumPy. Pass `--bundle path/to/zip` to
+use a copy you already have instead of downloading.
 
-| files | size | needed for |
-|---|---:|---|
-| `*_sharp.ply` ×4 | 156 MB | the default Clean view |
-| `*_web.ply` ×4 | 209 MB | the Raw toggle only |
-| `*_pair_180.mp4` ×2 | 8.6 MB | the "View paired orbit" modal |
+**The release carries one file, `CMU_Hammerschlag_180_Pairs.zip`** — the same
+archive that holds the checkpoints, per-frame renders, contact sheets, and orbit
+metadata. The two forms the viewer loads are *derived* from the source splats
+inside it, so they need no separate hosting:
 
-Requires Node ≥ 22.13. The authoritative copies are also in the release bundle
-(`CMU_Hammerschlag_180_Pairs.zip`) and on the H20 under `/data2/cmu_orbit_assets`.
+| form | how it is made | used for |
+|---|---|---|
+| `*_web.ply` | spherical harmonics transposed from gsplat's coefficient-major layout into the channel-major layout INRIA-convention parsers expect; no splats removed | the Raw toggle |
+| `*_sharp.ply` | that transpose, plus radius ≤ 12, opacity ≥ 0.02, max scale ≤ 1.0 | the default Clean view |
+
+`fetch_viewer_assets.py` regenerates both by invoking `clean_cmu_viewer_ply.py`
+— the same code path that produced the originals, rather than a second copy of
+the logic that could drift from it. Verified: all eight derived PLYs and both
+videos come back **byte-identical** (md5) to the ones the viewer runs today.
+
+The `.tar.gz` bundle is the same tree as the `.zip`; either works and only one
+is needed. Copies also live on the H20 under `/data2/cmu_orbit_assets`.
 
 ## 5. Interoperability findings
 
