@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+:root { --ink: #eeeee8; --muted: #92938d; --panel: #111311; --line: #31342f; --acid: #d8ff55; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #090b09; color: var(--ink); }
+body { font-family: Arial, Helvetica, sans-serif; overflow-x: hidden; }
+button { font: inherit; }
+main { width: min(1440px, 100vw); min-height: 100vh; margin: 0 auto; padding: 24px 30px 18px; display: grid; grid-template-rows: auto minmax(430px, 1fr) auto auto; gap: 16px; }
+.topbar { display: flex; align-items: flex-end; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 13px; }
+.eyebrow { color: var(--acid); font: 700 11px/1 var(--font-geist-mono), monospace; letter-spacing: .16em; margin: 0 0 8px; }
+h1 { font-size: clamp(32px, 4.3vw, 64px); font-weight: 520; letter-spacing: -.055em; line-height: .88; margin: 0; }
+.scope { color: var(--muted); font: 11px var(--font-geist-mono), monospace; letter-spacing: .08em; text-transform: uppercase; padding-bottom: 4px; }
+.scope span { display: inline-block; width: 7px; height: 7px; background: var(--acid); border-radius: 50%; margin-right: 9px; box-shadow: 0 0 12px var(--acid); }
+.viewer-shell { position: relative; min-height: 430px; overflow: hidden; border: 1px solid var(--line); background: radial-gradient(circle at 50% 45%, #1e221d, #0d0f0d 70%); }
+.viewer-shell::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2; background: linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px); background-size: 52px 52px; mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent); }
+.splat-stage { position: absolute; inset: 0; z-index: 1; }
+.splat-stage canvas { outline: none; }
+.corner-note, .viewer-status { position: absolute; z-index: 3; font: 10px var(--font-geist-mono), monospace; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
+.corner-note { top: 15px; left: 17px; }
+.viewer-status { bottom: 15px; left: 17px; right: 17px; display: flex; align-items: center; gap: 14px; }
+.progress { width: 140px; height: 2px; background: #454941; }
+.progress i { display: block; height: 100%; background: var(--acid); transition: width .2s; }
+.viewer-actions { position: absolute; z-index: 4; top: 14px; right: 15px; display: flex; gap: 7px; }
+.tour-button, .clean-button, .roof-button, .arc-button { border: 0; padding: 9px 12px; font: 700 10px var(--font-geist-mono), monospace; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.tour-button { color: #0b0d0a; background: var(--acid); }
+.clean-button, .roof-button, .arc-button { color: var(--ink); background: rgba(13,15,13,.84); border: 1px solid #4d5149; }
+.clean-button.on::before { content: "●"; color: var(--acid); margin-right: 7px; }
+.arc-button.on { border-color: var(--acid); }
+
+/* Azimuth readout: where the camera sits relative to the arc that actually has
+   reconstructed roof geometry. Turns amber the moment it leaves that arc. */
+.arc-gauge { position: absolute; z-index: 4; left: 17px; bottom: 46px; display: flex; align-items: center; gap: 10px; font: 10px var(--font-geist-mono), monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.arc-gauge .arc-track { position: relative; width: 132px; height: 2px; background: #454941; }
+.arc-gauge .arc-track i { position: absolute; top: -3px; width: 2px; height: 8px; background: var(--acid); transform: translateX(-1px); transition: left .15s linear; }
+.arc-gauge .arc-degrees { color: var(--ink); }
+.arc-gauge.outside { color: #e8a33d; }
+.arc-gauge.outside .arc-track i { background: #e8a33d; }
+.arc-warning { position: absolute; z-index: 4; left: 17px; right: 17px; top: 52px; max-width: 340px; padding: 9px 11px; background: rgba(40,26,6,.9); border: 1px solid #e8a33d; color: #f2cf95; font: 10px/1.5 var(--font-geist-mono), monospace; letter-spacing: .04em; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pair-group { display: grid; grid-template-columns: 1fr 135px 135px; border: 1px solid var(--line); background: var(--panel); min-height: 74px; }
+.pair-label { padding: 12px 16px; display: flex; flex-direction: column; justify-content: space-between; }
+.pair-label b { color: var(--acid); font: 11px var(--font-geist-mono), monospace; }
+.pair-label span { font-size: 14px; letter-spacing: -.01em; }
+.pair-group button { border: 0; border-left: 1px solid var(--line); color: var(--muted); background: transparent; cursor: pointer; text-align: left; padding: 14px; transition: background .18s, color .18s; }
+.pair-group button:hover { color: var(--ink); background: #191c18; }
+.pair-group button.active { color: #090b09; background: var(--ink); }
+.pair-group button.active.repaired { background: var(--acid); }
+.pair-group small { display: block; margin-top: 8px; font: 9px var(--font-geist-mono), monospace; opacity: .6; text-transform: uppercase; }
+footer { display: flex; gap: 22px; color: #686b65; font: 9px var(--font-geist-mono), monospace; letter-spacing: .1em; text-transform: uppercase; border-top: 1px solid #232622; padding-top: 10px; }
+footer span:first-child { color: var(--ink); margin-right: auto; }
+.modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 28px; background: rgba(4,5,4,.88); backdrop-filter: blur(12px); }
+.modal-card { position: relative; width: min(1200px, 94vw); padding: 14px; border: 1px solid var(--line); background: #0d0f0d; }
+.modal-card p { margin: 0 0 10px; color: var(--muted); font: 10px var(--font-geist-mono), monospace; letter-spacing: .12em; }
+.modal-card video { display: block; width: 100%; max-height: 78vh; background: #000; }
+.close { position: absolute; right: -1px; top: -42px; width: 36px; height: 36px; border: 1px solid var(--line); color: var(--ink); background: #0d0f0d; font-size: 22px; cursor: pointer; }
+@media (max-width: 800px) {
+  main { padding: 15px; grid-template-rows: auto 58vh auto auto; }
+  .topbar { align-items: flex-start; gap: 16px; }
+  .scope { text-align: right; max-width: 160px; }
+  .controls { grid-template-columns: 1fr; }
+  .pair-group { grid-template-columns: 1fr 105px 105px; }
+  footer { flex-wrap: wrap; }
+  footer span:first-child { width: 100%; }
+}
