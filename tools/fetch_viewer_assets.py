@@ -18,8 +18,13 @@ originals, rather than a second copy of the logic that could drift from it.
 
     python3 tools/fetch_viewer_assets.py
     python3 tools/fetch_viewer_assets.py --bundle ~/Downloads/CMU_Hammerschlag_180_Pairs.zip
+    python3 tools/fetch_viewer_assets.py --url https://example.com/bundle.zip
 
-Use --bundle to point at a copy you already have and skip the download.
+The bundle can come from anywhere: a GitHub Release (the default), any direct
+URL, or a local copy. Note that Google Drive is fine to hand a human but not to
+point --url at: for files over about 100 MB Drive serves a virus-scan
+confirmation page, so a plain HTTP fetch receives HTML rather than the archive.
+Download it in a browser and use --bundle instead.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -75,10 +81,15 @@ def download(url: str, target: Path) -> None:
     temporary.replace(target)
 
 
+def is_archive(path: Path) -> bool:
+    """Sniff the magic bytes, so an HTML error page is caught before extraction."""
+    return zipfile.is_zipfile(path) or tarfile.is_tarfile(path)
+
+
 def extract(bundle: Path, into: Path) -> Path:
     """Unpack the bundle and return its root directory."""
     print(f"extracting {bundle.name}")
-    if bundle.suffix == ".zip":
+    if zipfile.is_zipfile(bundle):
         with zipfile.ZipFile(bundle) as archive:
             archive.extractall(into)
     else:
@@ -110,6 +121,8 @@ def main() -> int:
     p.add_argument("--tag", default=TAG)
     p.add_argument("--bundle", type=Path,
                    help="use a local bundle (.zip or .tar.gz) instead of downloading")
+    p.add_argument("--url", help="download the bundle from this direct URL instead "
+                                 "of the GitHub Release")
     p.add_argument("--dest", type=Path,
                    default=Path(__file__).resolve().parents[1] / "viewer" / "public" / "assets")
     p.add_argument("--keep-source", action="store_true",
@@ -123,9 +136,14 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="cmu-assets-") as scratch:
         work = Path(scratch)
-        bundle = args.bundle.expanduser() if args.bundle else work / BUNDLE
-        if not args.bundle:
-            url = f"https://github.com/{args.repo}/releases/download/{args.tag}/{BUNDLE}"
+        if args.bundle:
+            bundle = args.bundle.expanduser()
+            if not bundle.exists():
+                raise SystemExit(f"no such bundle: {bundle}")
+        else:
+            url = args.url or (f"https://github.com/{args.repo}/releases/download/"
+                               f"{args.tag}/{BUNDLE}")
+            bundle = work / (Path(urllib.parse.urlparse(url).path).name or BUNDLE)
             try:
                 download(url, bundle)
             except urllib.error.HTTPError as error:
@@ -133,8 +151,12 @@ def main() -> int:
                     f"{error.code} {error.reason} for {url}\n"
                     f"Check that release '{args.tag}' exists and carries {BUNDLE}, "
                     f"or pass --bundle with a local copy.")
-        elif not bundle.exists():
-            raise SystemExit(f"no such bundle: {bundle}")
+            if not is_archive(bundle):
+                raise SystemExit(
+                    f"{bundle.name} downloaded from {url} is not a zip or tar archive.\n"
+                    "Hosts that gate large files behind a confirmation page (Google "
+                    "Drive does this above ~100 MB) return HTML here. Download it in a "
+                    "browser and pass --bundle instead.")
 
         root = extract(bundle, work)
 

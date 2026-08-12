@@ -80,8 +80,25 @@ python3 tools/fetch_viewer_assets.py
 cd viewer && npm install && npm run dev
 ```
 
-Requires Node ≥ 22.13 and Python 3 with NumPy. Pass `--bundle path/to/zip` to
-use a copy you already have instead of downloading.
+Requires Node ≥ 22.13 and Python 3 with NumPy.
+
+**The bundle can come from anywhere.** A GitHub Release is only the default:
+
+```bash
+python3 tools/fetch_viewer_assets.py --bundle ~/Downloads/CMU_Hammerschlag_180_Pairs.zip
+python3 tools/fetch_viewer_assets.py --url https://your-host/bundle.zip
+```
+
+If you are the only person who needs to run this, keeping the bundle in cloud
+storage and passing `--bundle` is perfectly sufficient — no release required.
+One caveat: **Google Drive is fine to hand a human but not to point `--url` at.**
+Above roughly 100 MB Drive serves a virus-scan confirmation page, so a plain HTTP
+fetch gets HTML rather than the archive. The script sniffs magic bytes and says
+so rather than failing later with a confusing extraction error. Download it in a
+browser and use `--bundle`.
+
+A Release is worth it only if you want `git clone` → one command to work for
+someone who is not you.
 
 **The release carries one file, `CMU_Hammerschlag_180_Pairs.zip`** — the same
 archive that holds the checkpoints, per-frame renders, contact sheets, and orbit
