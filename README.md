@@ -4,10 +4,14 @@ Applying the **Track-B** 3DGS artifact-repair model (Wan 2.1 T2V-14B, step 6000)
 to drone footage of the CMU campus it has never seen, and shipping the result as
 four paired 3D Gaussian splat assets plus a web viewer.
 
-Split out of the main [`artifixer`](../artifixer) repository: that repo is the
-model, the training pipeline, and the published benchmark result. This one is a
-downstream application of it, with its own web-app dependencies and a very
-different release cadence.
+Split out of the main `artifixer` repository, which holds the model, the
+training pipeline, and the benchmark result and is not public. This repo is a
+downstream application of it: the reconstruction and orbit tooling, the
+measurement work behind the viewer's camera limits, and the web viewer itself.
+
+The four `.ply` assets are **not** in this repo — they are hundreds of MB and
+are excluded by `.gitignore`. The code here documents how they were produced and
+how the viewer consumes them. See §4.
 
 ---
 
