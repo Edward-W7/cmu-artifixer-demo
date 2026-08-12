@@ -115,7 +115,9 @@ Filter: horizontal radius ≤ 20, height ∈ [−40, +20], opacity ≥ 0.01, max
 | Degraded original | 24,810 | 18,451 | 25.6% |
 | Degraded repaired | 200,000 | 159,564 | 20.2% |
 
-Reversible via the Raw toggle.
+Reversible via the Raw toggle. **The viewer now loads the tighter `_sharp`
+variant instead** — see §7. These `_clean` files are kept because the packaged
+release and the rendered MP4s were produced against them.
 
 ## 7. Angular support — measured, not assumed
 
@@ -149,6 +151,48 @@ Tilt matters more than azimuth. At polar 2° every azimuth is solid (0–0.7%
 holes); the outside-arc collapse only appears past about 10° of tilt, because
 tilting slides the ±9-unit-deep shell laterally and opens gaps behind it.
 
+### Tilt, and why coverage stops being the right metric
+
+Coverage validates the arc, but it does **not** measure whether a view looks
+good. Tilting off nadir keeps solid coverage at 86–92% all the way to polar 60°
+with essentially no holes — while the image visibly disintegrates. Smeared
+Gaussians still "cover" the frame. Judged by eye, this aerial shell holds to
+about 20° off nadir, is visibly streaked by 28°, and is gone by 45°. The viewer
+is capped at 17.2° for that reason, and the cap comes from looking, not from the
+numbers.
+
+That also settles the roll. Near nadir the camera direction is nearly parallel
+to its own up vector, so image roll is ill-conditioned and rotates fast with
+azimuth — which is why an arbitrary azimuth reads "upside down". Azimuth *is*
+the roll here, so it is a free choice within the arc, and the default picks it
+by measurement: PCA on the splats gives 11.4:1 elongation along viewer XZ
+(0.224, 0.975), so **azimuth 103°** puts the long axis across the very wide
+canvas instead of leaving a third of it black.
+
+### Default view
+
+Azimuth 103°, polar 11°, distance 21, target panned 2.5 units along image-down
+so Hammerschlag's tower sits centre-frame. Distance matters more than it looks:
+at a 25.78° FOV, distance 15 frames only ±3.4 units — a close-up of the
+courtyard rather than the building.
+
+### Viewer PLYs: the `_sharp` filter
+
+The viewer now loads `*_sharp.ply` — radius ≤ 12, opacity ≥ 0.02, **max scale ≤
+1.0** — instead of the older `*_clean.ply` (radius 20, scale 3). The scale bound
+is what matters: it drops the giant Gaussians that smear across the frame. It
+costs nothing measurable, because everything it removes is out-of-frame junk:
+
+| asset | clean | sharp | solid, clean → sharp |
+|---|---:|---:|---|
+| best original | 296,350 | 270,328 | — → 97.4% |
+| best repaired | 286,741 | 257,853 | 97.9% → 97.8% |
+| degraded original | 18,451 | 14,770 | 91.8% → **92.0%** |
+| degraded repaired | 159,564 | 147,161 | 98.5% → 98.1% |
+
+The degraded original loses 40% of its splats and gets *better*. Reversible via
+the Raw toggle, which still loads the full `_web.ply`.
+
 ### Two fixes that were tried and rejected
 
 Both were measured rather than argued, and both made things worse:
@@ -167,10 +211,15 @@ Both were measured rather than argued, and both made things worse:
 Done: SH layout, quaternion handling, orbit-equivalent FOV, Y-up scene
 transform, outlier removal, Clean/Raw toggle, bird's-eye reset, upper-hemisphere
 restriction, clean production build, no console errors. Camera constrained to
-polar 0.12–0.34 rad, distance 12–24 units, and **azimuth locked to the measured
-5°–215° arc**, with the default view moved to azimuth 90° (the best-supported
-direction) from azimuth 0°. Leaving the arc requires an explicit unlock and
-raises a warning; an azimuth gauge shows position within it.
+polar 0.10–0.30 rad (max 17.2°, set by eye — see §7), distance 12–24 units, and
+**azimuth locked to the measured 5°–215° arc**. Default view is azimuth 103°,
+polar 11°, distance 21, tower centred. Leaving the arc requires an explicit
+unlock and raises a warning; an azimuth gauge shows position within it.
+
+Verified in the running viewer, not just in source: the clamp binds
+(250°/285° → 215°, 320°/350°/0° → 5°, wrapping correctly across 180°), unlock
+reaches 285° and raises the warning, re-locking pulls back to 215°, and a clean
+load has no console errors.
 
 **Remaining:**
 

@@ -102,12 +102,25 @@ def eye_direction(polar_deg: float, azimuth_deg: float) -> np.ndarray:
 
 
 def camera_basis(polar_deg: float, azimuth_deg: float):
-    forward = -eye_direction(polar_deg, azimuth_deg)
-    forward = forward / np.linalg.norm(forward)
-    helper = UP if abs(float(UP @ forward)) < 0.95 else VIEWER_X
-    right = np.cross(forward, helper)
-    right /= np.linalg.norm(right)
-    up_image = np.cross(right, forward)
+    """Match three.js Matrix4.lookAt, which is what the viewer's camera uses.
+
+    three.js builds z = normalize(eye - target), x = normalize(cross(up, z)),
+    y = cross(z, x), with `up` the camera's up vector — here the campus normal,
+    since the viewer rotates the scene so that lands on WebGL +Y. Getting this
+    exactly right matters near nadir: the roll is then determined by a small
+    perpendicular component, so any other up-reference produces images rolled
+    differently from the viewer and not comparable to it.
+    """
+    eye = eye_direction(polar_deg, azimuth_deg)
+    eye = eye / np.linalg.norm(eye)
+    forward = -eye
+    cross = np.cross(UP, eye)
+    norm = float(np.linalg.norm(cross))
+    if norm < 1e-6:                      # exactly overhead: roll is undefined
+        cross = np.cross(VIEWER_X, eye)
+        norm = float(np.linalg.norm(cross))
+    right = cross / norm
+    up_image = np.cross(eye, right)
     up_image /= np.linalg.norm(up_image)
     return right, up_image, forward
 
@@ -124,11 +137,16 @@ class Splats:
 
     def render(self, res: int, extent: float, polar: float, azimuth: float,
                max_radius_px: int = 128, chunk: int = 1024, bg: float = 0.0,
-               want_colour: bool = True):
+               want_colour: bool = True, target=(0.0, 0.0, 0.0)):
         right, up_image, forward = camera_basis(polar, azimuth)
         basis = np.stack([right, up_image])
 
-        offset = self.xyz - CENTER
+        # `target` is the orbit target in the viewer's own coordinates, where
+        # the scene origin is CENTER. The viewer pans it off-origin to frame the
+        # tower, so reproducing its default view needs the same offset.
+        pivot = (CENTER + target[0] * VIEWER_X + target[1] * UP
+                 + target[2] * VIEWER_Z)
+        offset = self.xyz - pivot
         u = offset @ right
         v = offset @ up_image
         depth = offset @ forward
@@ -262,6 +280,10 @@ def main() -> int:
     p.add_argument("--bg", type=float, default=0.0)
     p.add_argument("--no-colour", action="store_true",
                    help="alpha only; roughly twice as fast")
+    p.add_argument("--target", type=float, nargs=3, default=(0.0, 0.0, 0.0),
+                   metavar=("X", "Y", "Z"),
+                   help="orbit target in viewer coordinates; the viewer's "
+                        "default is 2.391 0.0721 -0.535")
     args = p.parse_args()
 
     splats = Splats(args.ply)
@@ -272,7 +294,8 @@ def main() -> int:
     for azimuth in angles:
         image, alpha = splats.render(args.res, args.extent, args.polar, azimuth,
                                      args.max_radius_px, args.chunk, args.bg,
-                                     want_colour=not args.no_colour)
+                                     want_colour=not args.no_colour,
+                                     target=tuple(args.target))
         stats = central_coverage(alpha)
         tag = f"_az{int(round(azimuth)):03d}" if args.sweep > 0 else ""
         print(f"  polar {args.polar:5.1f} az {azimuth:6.1f} | "

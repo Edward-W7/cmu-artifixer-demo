@@ -5,10 +5,10 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 type AssetKey = "bestOriginal" | "bestRepaired" | "degradedOriginal" | "degradedRepaired";
 
 const assets: Record<AssetKey, { label: string; file: string; cleanFile: string; count: string; cleanCount: string }> = {
-  bestOriginal: { label: "Best · Original", file: "/assets/cmu_best_original_web.ply", cleanFile: "/assets/cmu_best_original_clean.ply", count: "350k splats", cleanCount: "296k splats" },
-  bestRepaired: { label: "Best · Repaired", file: "/assets/cmu_best_repaired_web.ply", cleanFile: "/assets/cmu_best_repaired_clean.ply", count: "350k splats", cleanCount: "287k splats" },
-  degradedOriginal: { label: "Degraded · Original", file: "/assets/cmu_degraded_original_web.ply", cleanFile: "/assets/cmu_degraded_original_clean.ply", count: "24.8k splats", cleanCount: "18.5k splats" },
-  degradedRepaired: { label: "Degraded · Repaired", file: "/assets/cmu_degraded_repaired_web.ply", cleanFile: "/assets/cmu_degraded_repaired_clean.ply", count: "200k splats", cleanCount: "160k splats" },
+  bestOriginal: { label: "Best · Original", file: "/assets/cmu_best_original_web.ply", cleanFile: "/assets/cmu_best_original_sharp.ply", count: "350k splats", cleanCount: "270k splats" },
+  bestRepaired: { label: "Best · Repaired", file: "/assets/cmu_best_repaired_web.ply", cleanFile: "/assets/cmu_best_repaired_sharp.ply", count: "350k splats", cleanCount: "258k splats" },
+  degradedOriginal: { label: "Degraded · Original", file: "/assets/cmu_degraded_original_web.ply", cleanFile: "/assets/cmu_degraded_original_sharp.ply", count: "24.8k splats", cleanCount: "14.8k splats" },
+  degradedRepaired: { label: "Degraded · Repaired", file: "/assets/cmu_degraded_repaired_web.ply", cleanFile: "/assets/cmu_degraded_repaired_sharp.ply", count: "200k splats", cleanCount: "147k splats" },
 };
 
 // Only part of the azimuth circle has supported roof geometry, and the bound is
@@ -54,13 +54,23 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
       const next = new GS.Viewer({
         rootElement: host.current,
         cameraUp: [0, 1, 0],
-        // Azimuth 90 deg rather than 0: same tilt, but it is the best-supported
-        // direction measured (0.4-0.9% roof holes, against 8.2% at azimuth 0),
-        // so the page opens on solid geometry. Distance 22 rather than 15
-        // because a 25.8 deg FOV at 15 units frames only +/-3.4 units, which is
-        // a close-up of the courtyard rather than the building.
-        initialCameraPosition: [5.1319, 21.4652, 0.0173],
-        initialCameraLookAt: [0, 0.0721, 0.0173],
+        // Default view: azimuth 103, polar 11, distance 21.
+        //   azimuth  - near nadir, azimuth IS the image roll, so it is a free
+        //              choice within the arc. 103 deg aligns the frame with the
+        //              reconstruction's dominant horizontal axis (PCA on the
+        //              splats gives 11.4:1 elongation along viewer XZ
+        //              (0.224, 0.975), i.e. 102.9 deg), which fills this very
+        //              wide canvas instead of leaving a third of it black.
+        //   polar    - 11 deg. The shell is a near-nadir drone pass: 28 deg
+        //              already smears and 45 deg disintegrates, so a small tilt
+        //              gives depth without streaking.
+        //   distance - 21. At a 25.8 deg FOV, 15 units frames only +/-3.4
+        //              units, which is a close-up of the courtyard.
+        // The target is also panned 2.5 units along image-down so Hammerschlag's
+        // tower sits centre-frame; centred on the scene origin it fell off the
+        // bottom edge of this very wide canvas.
+        initialCameraPosition: [6.2953, 20.6863, -1.4364],
+        initialCameraLookAt: [2.391, 0.0721, -0.535],
         sharedMemoryForWorkers: false,
         ignoreDevicePixelRatio: true,
         halfPrecisionCovariancesOnGPU: true,
@@ -88,8 +98,11 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
         if (id === requestId.current) setProgress(Math.round(pct));
       });
       if (id !== requestId.current) return;
-      next.controls.minPolarAngle = 0.12;
-      next.controls.maxPolarAngle = 0.34;
+      // 0.30 rad is 17.2 deg. Past roughly 20 deg off nadir this aerial shell
+      // starts smearing badly (28 deg is visibly streaked, 45 deg disintegrates)
+      // even though alpha coverage stays high -- coverage does not measure that.
+      next.controls.minPolarAngle = 0.10;
+      next.controls.maxPolarAngle = 0.30;
       next.controls.minDistance = 12;
       next.controls.maxDistance = 24;
       next.controls.enableDamping = true;
@@ -154,13 +167,13 @@ export default function Home({ searchParams }: { searchParams: Promise<{ asset?:
   const showRoof = () => {
     const current = viewer.current;
     if (!current?.camera || !current?.controls) return;
-    current.camera.position.set(5.1319, 21.4652, 0.0173);
+    current.camera.position.set(6.2953, 20.6863, -1.4364);
     current.camera.up.set(0, 1, 0);
-    current.controls.target.set(0, 0.0721, 0.0173);
+    current.controls.target.set(2.391, 0.0721, -0.535);
     current.camera.lookAt(current.controls.target);
     current.controls.update();
     current.forceRenderNextFrame();
-    setStatus("Bird's-eye reset · best-supported direction (azimuth 90°)");
+    setStatus("Bird's-eye reset · azimuth 103° · framed on the long axis");
   };
 
   const insideArc = azimuth >= ARC_MIN_DEG && azimuth <= ARC_MAX_DEG;
