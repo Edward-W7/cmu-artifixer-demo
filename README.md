@@ -56,7 +56,8 @@ overlapping windows starting at frames 0, 16, 32, 48.
 
 ```
 tools/      pipeline: SfM helpers, orbit prep, Track-B window stitching,
-            retraining, asset validation, viewer PLY cleanup
+            retraining, asset validation, viewer PLY cleanup, and
+            ortho_splat_probe.py (CPU coverage probe — see §7)
 docs/       asset package description and pair manifest
 viewer/     Next.js viewer using @mkkellogg/gaussian-splats-3d
 ```
@@ -116,20 +117,70 @@ Filter: horizontal radius ≤ 20, height ∈ [−40, +20], opacity ≥ 0.01, max
 
 Reversible via the Raw toggle.
 
-## 7. Status
+## 7. Angular support — measured, not assumed
+
+The roof looked intact from some bird's-eye angles and fell apart at others.
+`tools/ortho_splat_probe.py` settles where, by rendering the PLY on the CPU from
+the viewer's own angles and reporting **holes** — the fraction of the central
+roof region with accumulated alpha below 0.1. Accumulated alpha is
+order-independent, so coverage is exact even though the tool approximates
+colour.
+
+Holes in the repaired asset, by azimuth, at the two tilts the viewer allows:
+
+| azimuth | 5° | 30° | 90° | 150° | 210° | 250° | 285° | 320° | 350° |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| polar 13.5° | 1.4% | 1.9% | 1.3% | 3.3% | 2.6% | — | 21.4% | — | 8.6% |
+| polar 19.5° | 3.7% | 1.1% | 0.4% | 1.2% | 2.2% | — | 17.0% | — | 18.1% |
+
+**The usable arc is azimuth 5°–215°**, holding under 4% holes everywhere,
+against 13–21% across 225°–355°. Two things about that are worth keeping:
+
+- It is **not** the manifest's stated 330°→150° orbit. The usable arc sits
+  roughly 35° off it and is 210° wide rather than 180°. The orbit metadata
+  describes where frames were *rendered*; this measures where geometry actually
+  *closes*. Trust the measurement.
+- Repair only helped inside it. Comparing repaired against original, holes fall
+  from ~7% to 2.4–4.1% across azimuth 0°–180°, and are unchanged at 225°–315°.
+  Track-B repaired the arc it was given and could not supply geometry for views
+  that were never rendered.
+
+Tilt matters more than azimuth. At polar 2° every azimuth is solid (0–0.7%
+holes); the outside-arc collapse only appears past about 10° of tilt, because
+tilting slides the ±9-unit-deep shell laterally and opens gaps behind it.
+
+### Two fixes that were tried and rejected
+
+Both were measured rather than argued, and both made things worse:
+
+- **Culling needle Gaussians.** Median anisotropy is 8:1 and the 99th
+  percentile is 307:1, so the streaks looked like the obvious culprit. Removing
+  them (aniso > 10, length > 0.3) dropped solid coverage by ~6 points at *every*
+  azimuth. Re-fattening the survivors by clamping the condition number recovered
+  only ~1.5. The needles are ugly but load-bearing — they carry real coverage.
+- **Re-centring the orbit.** The dense-mass centroid sits 0.63 units from the
+  current target, and re-centring moves 124,535 → 124,731 splats into the
+  frustum. Not the problem.
+
+## 8. Status
 
 Done: SH layout, quaternion handling, orbit-equivalent FOV, Y-up scene
 transform, outlier removal, Clean/Raw toggle, bird's-eye reset, upper-hemisphere
-restriction, clean production build, no console errors. Camera currently
-constrained to polar 0.12–0.34 rad, distance 12–24 units.
+restriction, clean production build, no console errors. Camera constrained to
+polar 0.12–0.34 rad, distance 12–24 units, and **azimuth locked to the measured
+5°–215° arc**, with the default view moved to azimuth 90° (the best-supported
+direction) from azimuth 0°. Leaving the arc requires an explicit unlock and
+raises a warning; an azimuth gauge shows position within it.
 
 **Remaining:**
 
 1. **Live drag validation** of the tightened constraint — built but never
-   confirmed interactively across all four assets.
-2. **Replace generic orbit controls** with an explicit azimuth/elevation
-   controller driven by the 65 validated poses, with prev/next pose stepping.
-   Generic controls imply arbitrary viewpoints are trustworthy; they are not.
+   confirmed interactively across all four assets. The arc bound was verified
+   against the bundled OrbitControls source (it normalises both limits and takes
+   the wrapped branch, which is what a 5°–215° arc needs) but not yet by drag.
+2. **Per-asset arc bounds.** 5°–215° was measured on `best_repaired` and applied
+   to all four. The degraded pair has far less geometry and may need its own
+   bound; run the probe per asset.
 3. **Re-render the previews** from the final PLYs through the viewer's own
    renderer and camera path, so the videos match what the page shows.
 4. **Fix the exporter at the source** in `artifixer/gsplat_trainer.py`: document
@@ -137,13 +188,18 @@ constrained to polar 0.12–0.34 rad, distance 12–24 units.
    explicit export target (`native-gsplat` / `inria-ply` / `web-viewer`), invert
    the same transform on load, and add an interop test against the JS parser.
    This is the root-cause fix for §5 and belongs in the main repo.
-5. **Genuine free movement needs more geometry, not viewer work.** Fuse
-   additional flyover directions into one COLMAP frame, extract bridge frames
-   near shot transitions, align `seg03` via GPS/IMU or manual correspondences,
-   add real rooftop anchors, retrain. Absent that, generated roof structure is
-   **hallucinated, not reconstructed**, and should be labelled as such.
+5. **Closing the 225°–355° gap needs more geometry, not viewer work.** The arc
+   lock stops the viewer showing that side; it does not reconstruct it. Doing so
+   means rendering a second orbit across the gap, repairing those windows with
+   Track-B, and retraining — the existing `prepare_cmu_orbit_windows.py` →
+   `stitch_cmu_orbit_predictions.py` → `retrain_cmu_orbit_splats.py` path, on
+   the H20. Worth being clear that Track-B would be *generating* that side from
+   an unobserved viewpoint, so the result is **hallucinated, not
+   reconstructed**, and must be labelled as such. Fusing more real flyover
+   directions (bridge frames near cuts, `seg03` aligned via GPS/IMU or manual
+   correspondences) is the only version of this that produces real geometry.
 
-## 8. Honest framing
+## 9. Honest framing
 
 The repair model improves rendered appearance **along its 65 trained target
 poses**. It does not guarantee a complete roof volume from arbitrary directions.
