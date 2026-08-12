@@ -1,0 +1,50 @@
+# Node / Next / Vite
+node_modules/
+.next/
+dist/
+build/
+*.tsbuildinfo
+.vercel/
+
+# Logs
+*.log
+dev.out.log
+dev.err.log
+
+# Local DB / drizzle output
+db/*.sqlite
+db/*.db
+drizzle/meta/
+
+# 3D assets — hundreds of MB, distributed via the release package, never git.
+# The authoritative copies are the download bundle and /data2 on the H20.
+*.ply
+*.pt
+*.pth
+*.splat
+*.mp4
+*.zip
+
+# Renders and contact sheets
+renders/
+contact_sheets/
+previews/
+*.png
+*.jpg
+!docs/**/*.png
+
+# Camera arrays
+*.npy
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+NUL

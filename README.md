@@ -1,0 +1,158 @@
+# CMU Hammerschlag — ArtiFixer demo
+
+Applying the **Track-B** 3DGS artifact-repair model (Wan 2.1 T2V-14B, step 6000)
+to drone footage of the CMU campus it has never seen, and shipping the result as
+four paired 3D Gaussian splat assets plus a web viewer.
+
+Split out of the main [`artifixer`](../artifixer) repository: that repo is the
+model, the training pipeline, and the published benchmark result. This one is a
+downstream application of it, with its own web-app dependencies and a very
+different release cadence.
+
+---
+
+## 1. What was built
+
+Four 3D Gaussian splat assets sharing one camera path, forming two before/after
+pairs:
+
+| Pair | Asset | Construction | Gaussians |
+|---|---|---|---:|
+| Best | Original | All 204 connected real views | 350,000 |
+| Best | Repaired | Track-B repairs retrained with real anchors | 350,000 |
+| Degraded | Original | K=6 views, 300 training iterations | 24,810 |
+| Degraded | Repaired | Track-B pseudo-views + real anchors, 7,000 iterations | 200,000 |
+
+The **degraded pair** is the honest demonstration: a deliberately starved
+reconstruction, then the same scene after Track-B repair. The **best pair** shows
+what the model does to an already-good reconstruction.
+
+## 2. Source and reconstruction
+
+Video `W4PtO3syM9w`, window **0:30–1:12** only. Frames extracted per shot:
+`seg01` 152, `seg02` 52, `seg03` 43 — 247 total.
+
+COLMAP produced **one connected model from seg01 + seg02**: 204 registered
+images, 44,222 sparse points, **0.605 px** mean reprojection error. `seg03`
+resolved into a separate coordinate system even with higher-resolution affine
+matching, and was **excluded rather than mixed in** — fusing incompatible
+geometry would have been worse than dropping it.
+
+**The connected cameras span only ~73° of azimuth.** This is the single most
+important limitation. A faithful unrestricted 360° reconstruction cannot be
+claimed, which is why the deliverable is a **180° upper orbit** rather than a
+full turntable.
+
+## 3. Shared camera path
+
+65 frames, 832×480, 180° azimuth from 330° through 0° to 150°, roughly 13° off
+vertical, OpenCV camera-to-world convention. All four assets render this
+identical path, so the comparison is controlled.
+
+Track-B processes 17 frames per pass, so the 65-frame orbit was covered by four
+overlapping windows starting at frames 0, 16, 32, 48.
+
+## 4. Layout
+
+```
+tools/      pipeline: SfM helpers, orbit prep, Track-B window stitching,
+            retraining, asset validation, viewer PLY cleanup
+docs/       asset package description and pair manifest
+viewer/     Next.js viewer using @mkkellogg/gaussian-splats-3d
+```
+
+Assets are **not in git** — see `.gitignore`. They live in the release bundle
+(`CMU_Hammerschlag_180_Pairs.zip`) and on the H20 under `/data2/cmu_orbit_assets`.
+
+## 5. Interoperability findings
+
+Getting the native gsplat render to match the browser exposed several real bugs.
+These are worth reading before touching any export path.
+
+**Spherical harmonics are stored differently.** gsplat's tensor layout is
+`[gaussian, coefficient, RGB]` and the original exporter flattened it directly as
+`coeff0-RGB, coeff1-RGB, …`. The INRIA PLY convention that JavaScript parsers
+expect is **channel-major**: all red coefficients, then all green, then all blue.
+The mismatch produces wrong view-dependent colour that only appears once the
+camera moves. Viewer copies now transpose to channel-major.
+
+**Quaternions were initially misdiagnosed.** gsplat consumes `w,x,y,z`. The JS
+PLY parser *looks* like it wants `x,y,z,w`, but a later internal buffer stage
+applies its own conversion — so reordering in the PLY converted twice and broke
+the surfaces. **Leave PLY quaternions as `w,x,y,z`** and correct only the SH
+layout.
+
+**Field of view has to match.** The orbit renderer uses fx = fy ≈ 1049 at
+832×480, a vertical FOV of ~25.8°. The viewer's default was far wider, which made
+the building small and let surrounding sheet artifacts dominate.
+
+**The world is not Y-up.** The reconstruction's up vector is approximately
+`[-0.0965, 0.0761, -0.9924]`, while web orbit controls assume `[0, 1, 0]`. The
+viewer applies a rigid transform that centres the building and rotates the campus
+normal onto WebGL `+Y`.
+
+**A video render does not validate a PLY.** The paired MP4s were rendered
+natively from `.pt` checkpoints through gsplat; the page loads `.ply` through a
+third-party JavaScript importer. The video proves the *checkpoint* renders
+correctly at those poses — it says nothing about whether another parser reads
+every field the same way. They are labelled `PRE-RETRAIN DIAGNOSTIC` in the UI
+for this reason.
+
+## 6. Viewer-only cleanup
+
+Packaged PLYs are untouched. The viewer loads optionally-cleaned copies
+(`clean=1`) produced by `tools/clean_cmu_viewer_ply.py`, which removes extreme
+outliers: splats hundreds to millions of scene units away, huge sheet-like
+Gaussians, and low-opacity wisps.
+
+Filter: horizontal radius ≤ 20, height ∈ [−40, +20], opacity ≥ 0.01, max scale ≤ 3.
+
+| Asset | Raw | Clean | Removed |
+|---|---:|---:|---:|
+| Best original | 350,000 | 296,350 | 15.3% |
+| Best repaired | 350,000 | 286,741 | 18.1% |
+| Degraded original | 24,810 | 18,451 | 25.6% |
+| Degraded repaired | 200,000 | 159,564 | 20.2% |
+
+Reversible via the Raw toggle.
+
+## 7. Status
+
+Done: SH layout, quaternion handling, orbit-equivalent FOV, Y-up scene
+transform, outlier removal, Clean/Raw toggle, bird's-eye reset, upper-hemisphere
+restriction, clean production build, no console errors. Camera currently
+constrained to polar 0.12–0.34 rad, distance 12–24 units.
+
+**Remaining:**
+
+1. **Live drag validation** of the tightened constraint — built but never
+   confirmed interactively across all four assets.
+2. **Replace generic orbit controls** with an explicit azimuth/elevation
+   controller driven by the 65 validated poses, with prev/next pose stepping.
+   Generic controls imply arbitrary viewpoints are trustworthy; they are not.
+3. **Re-render the previews** from the final PLYs through the viewer's own
+   renderer and camera path, so the videos match what the page shows.
+4. **Fix the exporter at the source** in `artifixer/gsplat_trainer.py`: document
+   that gsplat quaternions are `wxyz`, emit INRIA-compatible SH ordering, add an
+   explicit export target (`native-gsplat` / `inria-ply` / `web-viewer`), invert
+   the same transform on load, and add an interop test against the JS parser.
+   This is the root-cause fix for §5 and belongs in the main repo.
+5. **Genuine free movement needs more geometry, not viewer work.** Fuse
+   additional flyover directions into one COLMAP frame, extract bridge frames
+   near shot transitions, align `seg03` via GPS/IMU or manual correspondences,
+   add real rooftop anchors, retrain. Absent that, generated roof structure is
+   **hallucinated, not reconstructed**, and should be labelled as such.
+
+## 8. Honest framing
+
+The repair model improves rendered appearance **along its 65 trained target
+poses**. It does not guarantee a complete roof volume from arbitrary directions.
+The reconstruction is a thin, view-supported aerial shell: at unsupported angles
+Gaussians go thin, stretched, transparent and sheet-like. A paired video can
+therefore look convincing along its exact path while free movement immediately
+exposes unsupported geometry.
+
+Aerial footage is also **out of distribution** for Track-B, which trained
+entirely on ground-level data (DL3DV walkthroughs, CO3D orbits, Objaverse
+objects, SpatialVID driving). Some of what this demo shows is viewpoint transfer,
+not repair quality.

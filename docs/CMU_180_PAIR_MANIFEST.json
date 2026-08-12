@@ -1,0 +1,65 @@
+{
+  "name": "CMU Hammerschlag 180-degree repair pairs",
+  "source": {
+    "video_interval_seconds": [30, 72],
+    "included_shots": ["seg01", "seg02"],
+    "excluded_shots": {
+      "seg03": "Inside the requested interval, but disconnected from the accepted COLMAP coordinate frame"
+    },
+    "registered_images": 204,
+    "colmap_points": 44222,
+    "mean_reprojection_error_px": 0.605,
+    "location_scope": "Hammerschlag Hall and its immediate surroundings"
+  },
+  "orbit": {
+    "frames": 65,
+    "resolution": [832, 480],
+    "azimuth_start_degrees": 330.0,
+    "azimuth_span_degrees": 180.0,
+    "horizontal_radius": 3.5174623822419195,
+    "height": 14.658036096213529,
+    "camera_convention": "OpenCV camera-to-world (+X right, +Y down, +Z forward)",
+    "poses_sha256": "236a9b39d999dc1a98e19397bd26147d89b010581a3591dc3c7113da3743c71f",
+    "intrinsics_sha256": "406e7b3ff7a73b65cf24e4c323fe4e026707fad59bca7dc2764fd6f9a7bb7475"
+  },
+  "repair_model": {
+    "name": "ArtiFixer Track-B Wan 2.1 T2V-14B",
+    "checkpoint_step": 6000,
+    "inference_steps": 50,
+    "reference_views": 6,
+    "window_frames": 17
+  },
+  "pairs": {
+    "best": {
+      "original": {
+        "gaussians": 350000,
+        "training_images": 204,
+        "description": "Most faithful reconstruction trained from all connected real views"
+      },
+      "repaired": {
+        "gaussians": 350000,
+        "repaired_orbit_views": 65,
+        "description": "Full Track-B visual repair retrained into a freely navigable splat with real-view anchors"
+      }
+    },
+    "degraded": {
+      "original": {
+        "gaussians": 24810,
+        "training_images": 6,
+        "training_iterations": 300,
+        "description": "Recognizable deliberately starved reconstruction with visible blur, sheets, and floaters"
+      },
+      "repaired": {
+        "gaussians": 200000,
+        "training_iterations": 7000,
+        "repaired_orbit_views": 65,
+        "description": "Track-B repair retrained into the degraded asset using real anchors and repaired pseudo-views"
+      }
+    }
+  },
+  "asset_format": "3D Gaussian splat PLY plus exact PyTorch checkpoint",
+  "validation": {
+    "ply_reload_frames": [0, 16, 32, 48, 64],
+    "all_assets_passed": true
+  }
+}
